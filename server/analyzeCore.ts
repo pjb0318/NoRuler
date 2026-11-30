@@ -137,6 +137,7 @@ export interface AnalyzeHandlerOptions {
   fetchImpl?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
+  analysisDisabled?: boolean;
 }
 
 const localAddresses = ['127.0.0.1', '::1', '::ffff:127.0.0.1'];
@@ -297,11 +298,12 @@ export function createRateLimiter(config: RateLimitConfig = {}): RateLimiter {
     if (kv) {
       try {
         const raw = await kv.get(key);
-        const parsed = Number.parseInt(raw ?? '0', 10);
-        const remote = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+        if (raw !== null && !/^\d+$/.test(raw)) throw new Error('Invalid rate count');
+        const remote = Number(raw ?? '0');
+        if (!Number.isSafeInteger(remote)) throw new Error('Invalid rate count');
         return Math.max(local, remote);
       } catch {
-        // Fall back to in-memory counter if KV is temporarily unavailable.
+        throw new Error('Rate limit storage unavailable');
       }
     }
     return local;
@@ -313,7 +315,7 @@ export function createRateLimiter(config: RateLimitConfig = {}): RateLimiter {
       try {
         await kv.put(key, String(nextValue), { expirationTtl: Math.max(60, ttlSec) });
       } catch {
-        // Keep in-memory fallback count when KV writes fail or exceed free-tier daily writes.
+        throw new Error('Rate limit storage unavailable');
       }
     }
   }
@@ -548,12 +550,10 @@ async function verifyTurnstile(
     return jsonReply(403, { error: '자동 요청 방지 확인을 통과하지 못했어요. 페이지를 새로고침하거나 잠시 후 다시 시도해 주세요.' });
   }
 
-  const isAlwaysPassTestKey = secretKey.startsWith('1x00000000');
-  if (!isAlwaysPassTestKey &&
-      (typeof verifyData.hostname !== 'string' || verifyData.hostname.toLowerCase() !== requestHostname.toLowerCase())) {
+  if ((typeof verifyData.hostname !== 'string' || verifyData.hostname.toLowerCase() !== requestHostname.toLowerCase())) {
     return jsonReply(403, { error: '보안 확인 도메인이 일치하지 않아요. 페이지를 새로고침한 뒤 다시 시도해 주세요.' });
   }
-  if (!isAlwaysPassTestKey && expectedAction && verifyData.action !== expectedAction) {
+  if (expectedAction && verifyData.action !== expectedAction) {
     return jsonReply(403, { error: '보안 확인 요청 정보가 일치하지 않아요. 페이지를 새로고침한 뒤 다시 시도해 주세요.' });
   }
 
@@ -576,8 +576,13 @@ export async function handleImageDimensionsRequest(request: Request, options: An
   const accessError = checkAccess(request, options);
   if (accessError) return accessError;
 
-  const requireTurnstile = options.requireTurnstile ?? (options.mode === 'public');
-  if (requireTurnstile && !options.turnstileSecretKey) {
+  if (options.analysisDisabled) {
+    return jsonReply(503, { error: '이미지 분석이 일시 중단되었어요. 치수를 직접 입력해 주세요.' });
+  }
+
+  const requireTurnstile = options.mode === 'public' || options.requireTurnstile === true;
+  if (requireTurnstile && (!options.turnstileSecretKey?.trim() ||
+      (options.mode === 'public' && /^[123]x0+AA$/.test(options.turnstileSecretKey.trim())))) {
     return jsonReply(503, {
       error: '보안 검증(Turnstile)이 설정되지 않았어요. ‘예시 도면 써보기’를 누르거나 아래에 치수를 직접 입력해 주세요.',
     });
@@ -587,6 +592,10 @@ export async function handleImageDimensionsRequest(request: Request, options: An
     return jsonReply(503, {
       error: 'Gemini API 키가 설정되지 않았어요. ‘예시 도면 써보기’를 누르거나 아래에 치수를 직접 입력해 주세요.',
     });
+  }
+
+  if (options.mode === 'public' && (!options.limiter || !options.rateLimitKv || !options.clientIp?.trim())) {
+    return jsonReply(503, { error: '분석 요청 보호 설정을 확인해 주세요. 치수를 직접 입력할 수 있어요.' });
   }
 
   const contentType = request.headers.get('content-type') ?? '';
@@ -642,11 +651,16 @@ export async function handleImageDimensionsRequest(request: Request, options: An
   let release: (() => void) | undefined;
   if (options.limiter) {
     const now = options.now ? options.now() : Date.now();
-    const limitResult = await options.limiter.tryAcquire({
-      clientIp: options.clientIp ?? '',
-      kv: options.rateLimitKv,
-      now,
-    });
+    let limitResult: RateLimitAcquireResult;
+    try {
+      limitResult = await options.limiter.tryAcquire({
+        clientIp: options.clientIp ?? '',
+        kv: options.rateLimitKv,
+        now,
+      });
+    } catch {
+      return jsonReply(503, { error: '분석 요청 한도를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.' });
+    }
     if (!limitResult.allowed) {
       return jsonReply(
         429,

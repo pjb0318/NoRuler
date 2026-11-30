@@ -3,6 +3,7 @@ import type { RateLimitKV, RateLimiter } from '../../server/analyzeCore.ts';
 
 interface Env {
   GEMINI_API_KEY?: string;
+  ANALYSIS_DISABLED?: string;
   TURNSTILE_SECRET_KEY?: string;
   ALLOWED_ORIGINS?: string;
   RATE_LIMIT_PER_MIN?: string;
@@ -48,6 +49,8 @@ export async function onRequest(context: PagesContext<Env>): Promise<Response> {
 
   return handleImageDimensionsRequest(request, {
     apiKey: env.GEMINI_API_KEY,
+    // Any non-empty value other than explicit false/0 closes the endpoint.
+    analysisDisabled: !!env.ANALYSIS_DISABLED?.trim() && !['false', '0'].includes(env.ANALYSIS_DISABLED.trim().toLowerCase()),
     mode: 'public',
     clientIp: request.headers.get('CF-Connecting-IP') ?? '',
     allowedOrigins,

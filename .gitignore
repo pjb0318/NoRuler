@@ -4,5 +4,8 @@ dist/
 test-results/
 playwright-report/
 .DS_Store
-.env.local
-.env.*.local
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*

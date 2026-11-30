@@ -1,6 +1,6 @@
 # Cloudflare Pages 배포 및 API 보호 가이드
 
-NoRuler를 **무료 티어**로 공개 배포하면서 봇이나 무단 스크립트의 Gemini API 호출을 막기 위한 설정 절차입니다.
+NoRuler를 **무료 티어**로 공개 배포하면서 봇이나 무단 스크립트의 Gemini API 호출을 줄이기 위한 설정 절차입니다.
 
 ---
 
@@ -53,23 +53,26 @@ Cloudflare Pages 프로젝트 → **Settings** → **Variables and Secrets**에�
 | --- | --- | --- |
 | `RATE_LIMIT_PER_MIN` | `4` | IP당 1분 최대 분석 요청 수 |
 | `RATE_LIMIT_PER_DAY` | `20` | IP당 하루(UTC) 최대 분석 요청 수 |
-| `RATE_LIMIT_GLOBAL_PER_DAY` | `150` | 전체 공개 데모 하루(UTC) 최대 분석 요청 수 |
-| `MAX_CONCURRENT_REQUESTS` | `3` | 동시 Gemini 호출 상한 |
+| `RATE_LIMIT_GLOBAL_PER_DAY` | `150` | 전체 일일 요청 수의 목표 한도 (KV 공유, 엄격한 분산 상한 아님) |
+| `MAX_CONCURRENT_REQUESTS` | `3` | 인스턴스당 동시 Gemini 호출 상한 |
+| `ANALYSIS_DISABLED` | *(없음)* | `true`로 분석 중단. `false`/`0`/빈 값 외 모든 값은 차단 |
 | `ALLOWED_ORIGINS` | *(없음)* | 설정 시 허용할 Origin 고정 목록 (쉼표 구분, 프리뷰·해시 서브도메인 차단용) |
 
 > **중요:** 변수 등록·수정 후 **Retry deployment** 또는 새 커밋으로 **재배포**하세요. 빌드에 Site Key가 없으면 브라우저가 `/api/analysis-config`에서 `TURNSTILE_SITE_KEY` 또는 `VITE_TURNSTILE_SITE_KEY`를 읽습니다. 두 값 모두 없으면 관리자 설정 누락을 안내하고 분석 요청을 보내지 않습니다. Site Key는 공개 값이며 Secret Key에서 유도할 수 없으므로 별도로 등록해야 합니다. `GEMINI_API_KEY`와 `TURNSTILE_SECRET_KEY`는 절대 `VITE_` 접두사를 붙이지 마세요. 불필요한 노출을 막기 위해 Preview 배포는 끄거나(`None`) Preview 환경에 Secret과 KV 바인딩을 두지 않는 것을 권장합니다.
 
 ---
 
-## 5. (선택) 일일 한도 공유용 KV 바인딩 & WAF
+## 5. 필수 KV 바인딩 및 선택 WAF
 
-기본 상태에서도 엣지 인스턴스 메모리의 분당·일일·동시 요청 제한이 동작하지만, 여러 지역 엣지에 걸쳐 일일 한도(`RATE_LIMIT_PER_DAY`, `RATE_LIMIT_GLOBAL_PER_DAY`)를 더 정확히 공유하려면 KV를 연결할 수 있습니다.
+공개 API는 `RATE_LIMIT_KV` 바인딩이 없거나 KV 읽기·쓰기에 실패하면 Gemini를 호출하지 않고 `503`으로 중단합니다. 기존 배포에도 아래 바인딩을 연결한 후 업데이트하세요. 로컬 개발은 KV 없이 사용할 수 있습니다.
+
+분당·동시성 제한은 인스턴스 단위입니다. KV는 최종 일관성과 읽기-수정-쓰기 방식 때문에 여러 인스턴스의 동시 요청, 오래된 읽기, 재시작 상황에서 일일 목표 한도를 초과할 수 있습니다. 엄격한 전역 한도가 필요하면 별도 Durable Object의 트랜잭션 카운터 도입을 검토해야 합니다. 이 저장소에는 해당 구조 변경을 적용하지 않았습니다.
 
 1. Cloudflare Dashboard → **Storage & Databases** → **KV** → 새 Namespace 생성 (예: `noruler-rate-limit`).
 2. Pages 프로젝트 → **Settings** → **Bindings** → **Add** → **KV namespace**:
    - **Variable name**: `RATE_LIMIT_KV`
    - **KV namespace**: 방금 만든 Namespace 선택
-3. 무료 티어 KV 쓰기 한도는 일 1,000회입니다. 기본 `RATE_LIMIT_GLOBAL_PER_DAY=150` 기준 요청당 최대 2회(일 300회 이하)만 기록하며, KV 오류 시 자동으로 메모리 제한으로 폴백합니다.
+3. 승인 시도당 KV 쓰기 2회를 사용합니다. [KV 쓰기 제한](https://developers.cloudflare.com/kv/api/write-key-value-pairs/)상 같은 키에 초당 여러 번 쓰면 실패할 수 있습니다. 전역 카운터 키를 공유하므로 정상 동시 요청도 `503`으로 중단될 수 있습니다. 부분 쓰기 실패 시 이미 반영된 카운트는 되돌리지 않아 보수적으로 사용량을 계산합니다. 정확한 전역 카운터와 더 높은 가용성이 필요하면 Durable Objects를 검토하세요.
 4. 커스텀 도메인을 연결해 Cloudflare Zone을 쓰는 경우, **Security → WAF → Rate limiting rules**에서 `/api/image-dimensions` 경로에 무료 1개 룰을 추가로 걸 수 있습니다.
 
 ---
@@ -95,6 +98,15 @@ Cloudflare Pages 프로젝트 → **Settings** → **Variables and Secrets**에�
 
 평가·성적 확인이 끝나면 다음 중 하나로 정리합니다.
 
-1. **공개 데모 유지 + AI 분석만 중단**: Cloudflare Pages에서 `GEMINI_API_KEY` Secret을 삭제하거나 Google AI Studio에서 해당 키를 삭제합니다. 방문자는 계속 **예시 도면 써보기**와 **치수 직접 입력**을 체험할 수 있습니다.
+1. **공개 데모 유지 + AI 분석만 중단**: Cloudflare Pages에서 `ANALYSIS_DISABLED=true`로 설정하고 재배포합니다. 새 요청부터 차단되며 기존 실행 중인 요청은 취소되지 않습니다. 빠른 공급자 측 차단이 필요하면 Google AI Studio에서 해당 키를 비활성화·삭제합니다. 방문자는 계속 **예시 도면 써보기**와 **치수 직접 입력**을 체험할 수 있습니다.
 2. **배포 완전 종료**: Cloudflare Pages 프로젝트를 삭제하고, `README.md`의 체험 링크 안내를 갱신합니다.
 3. **제출용 소스코드 ZIP 생성**: `.env.local` 등 추적되지 않는 파일이 포함되지 않도록 `git archive -o NoRuler.zip HEAD`로 패키징하고 압축 목록을 확인합니다.
+
+## 8. 과금 및 운영 보안 확인
+
+- `ALLOWED_ORIGINS`에 실제 운영 Origin을 명시하고 Preview에 운영 Secret을 주지 마세요. Origin/Referer는 직접 호출자가 위조할 수 있으므로 인증 수단이 아닙니다.
+- Turnstile은 실제 운영 Site Key/Secret과 허용 hostname을 설정하세요. 공개 API는 테스트 Secret을 거부합니다. Siteverify의 토큰 재사용 판정에도 전파 지연이 있어 동시 재전송을 완벽하게 막지는 않습니다. [공식 설명](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/#token-reuse-and-network-convergence)
+- Gemini 프로젝트를 앱 전용으로 분리하고 키 사용 API를 필요한 Gemini API로 제한하세요. 키는 서버 Secret에만 등록하고 `VITE_` 변수에 넣지 마세요.
+- 유료 프로젝트라면 AI Studio의 사용량/한도와 Spend의 Monthly spend cap을 낮게 설정하세요. 현재 프로젝트별 지출 제한은 실험적이며 약 10분의 지연 동안 초과 비용이 생길 수 있습니다. 비용 알림만을 강제 차단으로 간주하지 마세요. [공식 과금 안내](https://ai.google.dev/gemini-api/docs/billing#project-spend-caps)
+- Cloudflare 로그·Logpush·외부 APM에서 요청 본문, Turnstile 토큰, upstream 인증 헤더를 수집하지 않도록 확인하세요. 저장소 코드에는 해당 민감 값을 기록하는 로그가 없습니다.
+- 검토 결과와 남은 한계는 [API 보안 검토](SECURITY_REVIEW.md)를 참고하세요.

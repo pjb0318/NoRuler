@@ -77,7 +77,7 @@ GEMINI_API_KEY=발급받은_키
 Cloudflare Pages에서 `npm run build`로 빌드한 `dist/`와 저장소의 `functions/`를 함께 배포합니다. 로컬 Vite 미들웨어와 Pages Function은 같은 분석 코어를 사용합니다.
 
 - `GEMINI_API_KEY`와 `TURNSTILE_SECRET_KEY`는 서버 Secret으로 등록하고, `VITE_TURNSTILE_SITE_KEY`는 공개 Site Key로 설정합니다. 빌드 시 누락되어도 서버의 `TURNSTILE_SITE_KEY` 또는 `VITE_TURNSTILE_SITE_KEY`에서 읽습니다.
-- 공개 분석 API는 Origin과 Turnstile 토큰을 검증하고, IP별 분당·일일 요청 수, 전체 일일 요청 수와 동시 호출 수를 제한합니다. 한도는 환경 변수로 조정하며, 선택적으로 KV를 연결해 일일 사용량을 공유합니다.
+- 공개 분석 API는 Origin과 Turnstile 토큰을 검증하고, IP별 분당·일일 요청 수, 전체 일일 요청 수와 동시 호출 수를 제한합니다. 한도는 환경 변수로 조정하며, 공개 배포에는 KV 바인딩이 필요하며 누락·장애 시 분석을 중단합니다. KV 공유 한도는 분산 환경에서 엄격한 총량 상한을 보장하지 않습니다.
 - 이미지 형식·용량 검사와 분석 타임아웃을 적용합니다. 로컬 실행에는 Turnstile 설정이 필요하지 않습니다.
 
 환경 변수, KV 바인딩과 배포 확인 절차는 [Cloudflare 배포 가이드](docs/DEPLOY_CLOUDFLARE.md)를 참고하세요.
@@ -166,7 +166,7 @@ Catppuccin Latte 라이트 테마와 Mocha 다크 테마를 지원합니다. 처
 | 3D 렌더링·조작 | Three.js, OrbitControls, TransformControls |
 | 이미지·텍스트 분석 | Google Gemini API, 공통 분석 코어 |
 | 분석 API·공개 배포 | 로컬 Vite 미들웨어, Cloudflare Pages + Functions |
-| 공개 API 보호 | Cloudflare Turnstile, 요청·동시성 제한, 선택적 KV |
+| 공개 API 보호 | Cloudflare Turnstile, 요청·동시성 제한, KV·비상 차단 |
 | 개발 서버·빌드 | Vite |
 | 브라우저 저장 | localStorage |
 | 검증 | Node.js 테스트 러너, Playwright |
