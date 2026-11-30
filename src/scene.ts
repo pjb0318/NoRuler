@@ -125,7 +125,10 @@ function label(text: string, className: string, position: THREE.Vector3, accentC
     swatch.setAttribute('aria-hidden', 'true');
     el.append(swatch);
   }
-  el.append(document.createTextNode(text));
+  const span = document.createElement('span');
+  span.className = 'label-text';
+  span.textContent = text;
+  el.append(span);
   const object = new CSS2DObject(el);
   object.position.copy(position);
   return object;
