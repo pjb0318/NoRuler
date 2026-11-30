@@ -12,6 +12,7 @@ export default function ModelLibrary({ models, unit, onOpen, onRename, onChange,
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [renameError, setRenameError] = useState('');
 
   return <section className="model-library" aria-label="내 모델 관리">
     {(['history', 'preset'] as const).map(field => {
@@ -32,18 +33,32 @@ export default function ModelLibrary({ models, unit, onOpen, onRename, onChange,
           </div>
           {editing === `${field}-${model.id}` && <form onSubmit={event => {
             event.preventDefault();
-            if (!draft.trim()) return;
+            if (!draft.trim()) {
+              setRenameError('모델 이름을 입력해 주세요.');
+              return;
+            }
             onRename(model.id, draft.trim());
+            setRenameError('');
             setEditing(null);
           }}>
-            <input aria-label={`${model.name} 새 이름`} maxLength={60} value={draft} onChange={event => setDraft(event.target.value)} />
+            <input
+              aria-label={`${model.name} 새 이름`}
+              aria-invalid={!!renameError}
+              maxLength={60}
+              value={draft}
+              onChange={event => {
+                setDraft(event.target.value);
+                if (renameError) setRenameError('');
+              }}
+            />
             <button type="submit">저장</button>
-            <button type="button" onClick={() => setEditing(null)}>취소</button>
+            <button type="button" onClick={() => { setEditing(null); setRenameError(''); }}>취소</button>
+            {renameError && <p className="input-error" role="alert">{renameError}</p>}
           </form>}
           <div className="library-actions">
             <button className="library-action-primary" onClick={() => onOpen(model)}>꺼내기</button>
             <div className="library-actions-secondary">
-              <button className="library-action-quiet" onClick={() => { setEditing(`${field}-${model.id}`); setDraft(model.name); }}>이름 수정</button>
+              <button className="library-action-quiet" onClick={() => { setEditing(`${field}-${model.id}`); setDraft(model.name); setRenameError(''); }}>이름 수정</button>
               {field === 'history' && !model.preset && <button className="library-action-quiet" onClick={() => onChange(model.id, 'preset', true)}>프리셋 등록</button>}
               <button className="library-action-quiet" onClick={() => onChange(model.id, field, false)}>{field === 'history' ? '기록 삭제' : '프리셋 삭제'}</button>
             </div>

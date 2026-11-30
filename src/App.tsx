@@ -176,6 +176,25 @@ export default function App() {
         setProjectInfo(false);
         infoButtonRef.current?.focus();
       }
+      if (event.key === 'Tab') {
+        const focusables = document.querySelectorAll<HTMLElement>('.help-popover.project-info button, .help-popover.project-info a[href]');
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (!Array.prototype.includes.call(focusables, active)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+          return;
+        }
+        if (event.shiftKey && active === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -586,10 +605,19 @@ export default function App() {
   }
 
   function saveEditedModel(item: SceneInstance) {
+    if (!parsed) {
+      setError(`각 치수는 ${unit === 'cm' ? '0.01~1,000 cm' : '0.1~10,000 mm'} 사이의 숫자로 입력해 주세요.`);
+      return;
+    }
     const id = `custom-${crypto.randomUUID()}` as const;
-    setLibrary(current => [{ ...item.snapshot, id, history: true, preset: false }, ...current]);
-    setHistory(current => updateSceneMetadata(current, instance => instance.id === item.id ? { ...instance, assetId: id } : instance));
-    const msg = '수정한 물건을 새 모델로 저장했어요.';
+    const nextSnapshot = { ...item.snapshot, ...parsed };
+    const dimsChanged = AXES.some(axis => item.snapshot[axis] !== parsed[axis]);
+    setLibrary(current => [{ ...nextSnapshot, id, history: true, preset: false }, ...current]);
+    if (!dimsChanged) {
+      setHistory(current => updateSceneMetadata(current, instance => instance.id === item.id ? { ...instance, assetId: id } : instance));
+    }
+    setError('');
+    const msg = '현재 치수를 새 모델로 저장했어요.';
     setStatus(msg);
     setToast(msg);
   }
@@ -607,6 +635,13 @@ export default function App() {
     const msg = '처음 예시로 돌아왔어요.';
     setStatus(msg);
     setToast(msg);
+  }
+
+  function isAxisValid(axis: keyof Dimensions) {
+    const raw = draft[axis].trim();
+    if (!raw) return false;
+    const mm = Number(raw) * (unit === 'cm' ? 10 : 1);
+    return Number.isFinite(mm) && mm >= 0.1 && mm <= 10000;
   }
 
   function renderDimensionFields() {
@@ -635,7 +670,7 @@ export default function App() {
                     setError('');
                   }
                 }}
-                aria-invalid={!!error && !parsed}
+                aria-invalid={!!error && !isAxisValid(axis)}
                 aria-describedby={error ? 'input-error' : undefined}
               />
               <span>{unit}</span>
@@ -903,6 +938,8 @@ export default function App() {
                             maxLength={60}
                             placeholder="예: 사고 싶은 수납함"
                             autoComplete="off"
+                            aria-invalid={!!error && !name.trim()}
+                            aria-describedby={error && !name.trim() ? 'input-error' : undefined}
                           />
                         </div>
                         <div className="form-unit-group">
