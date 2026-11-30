@@ -544,3 +544,49 @@ test('hasImageMagicBytes validates PNG, JPEG, WebP signatures and rejects fake p
   assert.equal(hasImageMagicBytes(svgBytes, 'image/png'), false);
   assert.equal(hasImageMagicBytes(pngHeader, 'image/jpeg'), false);
 });
+
+test('readWorkspace rejects extreme coordinate and yaw values from corrupted storage', () => {
+  const values = new Map<string, string>();
+  const priorStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) },
+  });
+  try {
+    values.set('noruler-v3', JSON.stringify({
+      schemaVersion: 3,
+      library: [],
+      camera: null,
+      preferences: { names: true, dimensions: true, grid: true, snap: true },
+      unit: 'cm',
+      instances: [
+        {
+          id: 'huge-pos',
+          assetId: null,
+          snapshot: { name: '거대 좌표', width: 100, depth: 100, height: 100 },
+          positionMm: { x: 1e308, y: 0, z: 0 },
+          yawDeg: 0,
+        },
+        {
+          id: 'huge-yaw',
+          assetId: null,
+          snapshot: { name: '거대 회전', width: 100, depth: 100, height: 100 },
+          positionMm: { x: 0, y: 0, z: 0 },
+          yawDeg: 1e308,
+        },
+        {
+          id: 'valid-item',
+          assetId: null,
+          snapshot: { name: '정상 상자', width: 100, depth: 100, height: 100 },
+          positionMm: { x: 100, y: 0, z: 0 },
+          yawDeg: 45,
+        },
+      ],
+    }));
+    const workspace = readWorkspace();
+    assert.deepEqual(workspace.instances.map(item => item.id), ['valid-item']);
+  } finally {
+    if (priorStorage) Object.defineProperty(globalThis, 'localStorage', priorStorage);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});

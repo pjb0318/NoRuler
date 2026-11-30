@@ -18,8 +18,11 @@ export type Workspace = {
 };
 
 const key = 'noruler-v3';
+const MAX_COORD_MM = 1_000_000;
+const MAX_YAW_DEG = 360_000;
 const preferences: Preferences = { names: true, dimensions: true, grid: true, snap: true };
-const isPosition = (p: Position | undefined) => p && [p.x, p.y, p.z].every(Number.isFinite);
+const isPosition = (p: Position | undefined) =>
+  p && [p.x, p.y, p.z].every(value => Number.isFinite(value) && Math.abs(value) <= MAX_COORD_MM);
 const isShape = (shape: string) => PRESETS.some(preset => preset.id === shape);
 
 function validateCamera(camera: CameraState | null | undefined): CameraState | null {
@@ -47,7 +50,7 @@ function readVersion(storageKey: string, version: 2 | 3): Workspace | null {
       const seen = new Set<string>();
       const instances = saved.instances.flatMap(item => {
         if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id) || !isProduct(item.snapshot) ||
-            !isPosition(item.positionMm) || item.positionMm.y < 0 || !Number.isFinite(item.yawDeg)) return [];
+            !isPosition(item.positionMm) || item.positionMm.y < 0 || !Number.isFinite(item.yawDeg) || Math.abs(item.yawDeg) > MAX_YAW_DEG) return [];
         seen.add(item.id);
         return [{
           ...item,

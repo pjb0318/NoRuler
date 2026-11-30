@@ -1,5 +1,6 @@
 import test from 'node:test';
-import { onRequestGet as analysisConfig } from '../functions/api/analysis-config.ts';
+import { onRequest as analysisConfigHandler, onRequestGet as analysisConfig } from '../functions/api/analysis-config.ts';
+import { onRequest as apiNotFound } from '../functions/api/[[path]].ts';
 import assert from 'node:assert/strict';
 import { createRateLimiter, handleImageDimensionsRequest, hasValidImageSignature } from './analyzeCore.ts';
 import type { RateLimitKV } from './analyzeCore.ts';
@@ -700,8 +701,29 @@ test('public analysis configuration exposes only the site key and requires verif
     const configuredEnv = { TURNSTILE_SITE_KEY: undefined, ...env, TURNSTILE_SECRET_KEY: 'never-expose', GEMINI_API_KEY: 'never-expose' };
     const response = analysisConfig({ env: configuredEnv });
     assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(response.headers.get('x-frame-options'), 'DENY');
+    assert.equal(response.headers.get('referrer-policy'), 'same-origin');
     assert.deepEqual(await response.json(), { turnstileRequired: true, turnstileSiteKey: expected });
   }
+  for (const method of ['POST', 'OPTIONS']) {
+    const response = analysisConfigHandler({
+      request: new Request('https://noruler.example/api/analysis-config', { method }),
+      env: {},
+    });
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get('allow'), 'GET');
+    assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(response.headers.get('x-frame-options'), 'DENY');
+    assert.deepEqual(await response.json(), { error: 'GET 요청만 지원해요.' });
+  }
+  const notFound = apiNotFound();
+  assert.equal(notFound.status, 404);
+  assert.equal(notFound.headers.get('cache-control'), 'no-store');
+  assert.equal(notFound.headers.get('x-robots-tag'), 'noindex, nofollow');
+  assert.equal(notFound.headers.get('x-frame-options'), 'DENY');
+  assert.deepEqual(await notFound.json(), { error: '요청한 API 경로를 찾을 수 없어요.' });
 });
 
 test('public protection fails closed for missing storage, limiter, IP, test keys, and kill switch', async () => {
