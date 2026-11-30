@@ -4,6 +4,44 @@ export const RESIZE_SKIP_BYTES = 600 * 1024;
 export const DEFAULT_MAX_DIM = 3200;
 export const DEFAULT_MAX_PIXELS = 2_400_000;
 
+/** Checks PNG, JPEG, or WebP magic bytes from the file header. */
+export function hasImageMagicBytes(bytes: Uint8Array, mimeType: string): boolean {
+  if (mimeType === 'image/png') {
+    return bytes.length >= 8 &&
+      bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+      bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+  }
+  if (mimeType === 'image/jpeg') {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mimeType === 'image/webp') {
+    return bytes.length >= 12 &&
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+  }
+  return false;
+}
+
+/** Verifies magic bytes and browser decodability before accepting an upload into preview. */
+export async function validateUploadImage(file: File): Promise<boolean> {
+  if (!imageTypes.includes(file.type) || file.size <= 0 || file.size > imageSizeLimit) {
+    return false;
+  }
+  try {
+    const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    if (!hasImageMagicBytes(header, file.type)) return false;
+  } catch {
+    return false;
+  }
+  const source = await decodeImage(file);
+  if (!source) return false;
+  try {
+    return source.width > 0 && source.height > 0;
+  } finally {
+    source.cleanup();
+  }
+}
+
 /** Computes target dimensions bounded by max dimension and total pixel budget while preserving aspect ratio. */
 export function computeResizeDimensions(
   width: number,

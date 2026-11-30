@@ -6,7 +6,7 @@ import MeasurementReview from './MeasurementReview';
 import ProductRegion from './ProductRegion';
 import type { Region } from './ProductRegion';
 import { exampleAnalysis, imageSizeLimit, imageTypes, specTextLimit, suggestedSpecRow } from './imageDimensions';
-import { prepareUploadImage } from './imageUpload';
+import { prepareUploadImage, validateUploadImage } from './imageUpload';
 import { mountTurnstile, turnstileSiteKey } from './turnstile';
 import type { TurnstileController } from './turnstile';
 import type { ReactNode } from 'react';
@@ -57,6 +57,8 @@ export default function ImageInput({ onRead, onMeasurements, onBack, onSessionCh
   const [zoom, setZoom] = useState(1);
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
+  const fileValidationSeq = useRef(0);
+  const specValidationSeq = useRef(0);
   const turnstileContainer = useRef<HTMLDivElement>(null);
   const turnstile = useRef<TurnstileController | null>(null);
   const sessionCallback = useRef(onSessionChange);
@@ -125,6 +127,7 @@ export default function ImageInput({ onRead, onMeasurements, onBack, onSessionCh
   }, [example, file, analysis, error]);
 
   function changeSpec() {
+    specValidationSeq.current += 1;
     request.current?.abort();
     setPending(false);
     setSpecRows([]);
@@ -134,11 +137,23 @@ export default function ImageInput({ onRead, onMeasurements, onBack, onSessionCh
 
   function chooseSpec(next?: File) {
     changeSpec();
-    if (next && (!imageTypes.includes(next.type) || !next.size || next.size > imageSizeLimit)) {
+    if (!next) {
+      setSpecFile(undefined);
+      return;
+    }
+    if (!imageTypes.includes(next.type) || !next.size || next.size > imageSizeLimit) {
       setError('사양표는 8 MB 이하의 PNG, JPG, WebP 이미지를 선택해 주세요.');
       return;
     }
-    setSpecFile(next);
+    const seq = ++specValidationSeq.current;
+    void validateUploadImage(next).then(valid => {
+      if (seq !== specValidationSeq.current) return;
+      if (!valid) {
+        setError('사양표 이미지가 손상되었거나 올바르지 않은 형식이에요. PNG, JPG, WebP 이미지를 선택해 주세요.');
+        return;
+      }
+      setSpecFile(next);
+    });
   }
 
   function openOriginal(showSpec: boolean) {
@@ -149,6 +164,8 @@ export default function ImageInput({ onRead, onMeasurements, onBack, onSessionCh
   }
 
   function clearLocalState() {
+    fileValidationSeq.current += 1;
+    specValidationSeq.current += 1;
     dialog.current?.close();
     setZoom(1);
     request.current?.abort();
@@ -175,7 +192,15 @@ export default function ImageInput({ onRead, onMeasurements, onBack, onSessionCh
       setError('8 MB 이하의 PNG, JPG, WebP 이미지를 선택해 주세요.');
       return;
     }
-    setFile(next);
+    const seq = ++fileValidationSeq.current;
+    void validateUploadImage(next).then(valid => {
+      if (seq !== fileValidationSeq.current) return;
+      if (!valid) {
+        setError('손상되었거나 올바르지 않은 이미지 파일이에요. PNG, JPG, WebP 이미지를 선택해 주세요.');
+        return;
+      }
+      setFile(next);
+    });
   }
 
   function exitImageMode() {

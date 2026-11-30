@@ -16,7 +16,7 @@ import {
 } from './placement.ts';
 import { addInstance, changeScene, initialInstances, stepScene } from './workspace.ts';
 import { readWorkspace, writeWorkspace } from './storage.ts';
-import { computeResizeDimensions } from './imageUpload.ts';
+import { computeResizeDimensions, hasImageMagicBytes } from './imageUpload.ts';
 
 test('cm and mm produce exactly the same physical dimensions', () => {
   assert.deepEqual(parseDimensions({ width: '24', depth: '18', height: '16' }, 'cm'), { width: 240, depth: 180, height: 160 });
@@ -527,4 +527,20 @@ test('computeResizeDimensions shrinks 12MP photos while preserving desktop and t
 
   const diagram = computeResizeDimensions(800, 600);
   assert.deepEqual(diagram, { width: 800, height: 600, resized: false });
+});
+
+test('hasImageMagicBytes validates PNG, JPEG, WebP signatures and rejects fake payloads', () => {
+  const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const jpegHeader = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+  const webpHeader = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+  const textFake = new TextEncoder().encode('not a valid png file');
+  const svgBytes = new TextEncoder().encode('<svg></svg>');
+
+  assert.equal(hasImageMagicBytes(pngHeader, 'image/png'), true);
+  assert.equal(hasImageMagicBytes(jpegHeader, 'image/jpeg'), true);
+  assert.equal(hasImageMagicBytes(webpHeader, 'image/webp'), true);
+  assert.equal(hasImageMagicBytes(new Uint8Array(0), 'image/png'), false);
+  assert.equal(hasImageMagicBytes(textFake, 'image/png'), false);
+  assert.equal(hasImageMagicBytes(svgBytes, 'image/png'), false);
+  assert.equal(hasImageMagicBytes(pngHeader, 'image/jpeg'), false);
 });
