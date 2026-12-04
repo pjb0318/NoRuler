@@ -836,8 +836,15 @@ test('renders a mobile bottom-sheet app shell with zero horizontal overflow acro
         expect(width).toBeGreaterThan(10);
       }
 
+      const shellBox = (await page.locator('.viewer-shell').boundingBox())!;
+      const viewSwitchBox = (await page.locator('.view-switch').boundingBox())!;
+      expect(viewSwitchBox.x).toBeGreaterThanOrEqual(shellBox.x - 1);
+      expect(viewSwitchBox.y).toBeGreaterThanOrEqual(shellBox.y - 1);
+      expect(viewSwitchBox.x + viewSwitchBox.width).toBeLessThanOrEqual(shellBox.x + shellBox.width + 1);
+      expect(viewSwitchBox.y + viewSwitchBox.height).toBeLessThanOrEqual(shellBox.y + shellBox.height + 1);
+
       const viewerBox = (await page.locator('.viewer').boundingBox())!;
-      for (const selector of ['.view-switch', '.object-move-bar', '.scale-badge', '.grid-caption', '.viewer-tools']) {
+      for (const selector of ['.object-move-bar', '.scale-badge', '.grid-caption', '.viewer-tools']) {
         const hudBox = (await page.locator(selector).boundingBox())!;
         expect(hudBox.x).toBeGreaterThanOrEqual(viewerBox.x - 1);
         expect(hudBox.y).toBeGreaterThanOrEqual(viewerBox.y - 1);

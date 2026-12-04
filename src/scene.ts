@@ -18,6 +18,8 @@ import {
   resolvePlacement,
 } from './placement.ts';
 import type { AlignmentGuide, Placement } from './placement.ts';
+import { resolveLabelOffsets } from './labelLayout.ts';
+import type { LabelBox } from './labelLayout.ts';
 import type { Dimensions, Preset, Product, Unit } from './domain.ts';
 
 const viewDirections = {
@@ -138,7 +140,10 @@ function dimension(group: THREE.Group, from: THREE.Vector3, to: THREE.Vector3, t
   const tick = axis === 'h' ? new THREE.Vector3(.08, 0, 0) : new THREE.Vector3(0, .06, 0);
   const points = [from, to, from.clone().sub(tick), from.clone().add(tick), to.clone().sub(tick), to.clone().add(tick)];
   group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(points), material));
-  group.add(label(text, `dimension-label dimension-${axis}`, from.clone().lerp(to, .5)));
+  const labelObj = label(text, `dimension-label dimension-${axis}`, from.clone().lerp(to, .5));
+  labelObj.userData.labelKind = 'dimension';
+  labelObj.userData.axis = axis;
+  group.add(labelObj);
 }
 function disposeGroup(group: THREE.Object3D) {
   group.traverse(object => {
@@ -217,6 +222,8 @@ export class ComparisonScene {
   private onMoveStateChange: (state: MoveState) => void;
   private onCamera: (camera: CameraState) => void;
   private onPoseCommit: (id: string, pose: Pose) => void;
+  private lastLabelLayoutKey = '';
+  private labelScratch = new THREE.Vector3();
 
   private commitPose(id: string, model: THREE.Group) {
     const { x, y, z } = model.position;
@@ -358,6 +365,7 @@ export class ComparisonScene {
       if (this.dragPointer === null) this.controls.update();
       this.renderer.render(this.scene, this.camera);
       this.labels.render(this.scene, this.camera);
+      this.layoutLabels();
     };
     animate();
   }
@@ -1169,7 +1177,10 @@ export class ComparisonScene {
         model.userData.shape = shape;
         model.userData.colorIndex = colorIndex;
         const labelPosition = new THREE.Vector3(0, snapshot.height * s + .34, 0);
-        model.add(label(snapshot.name, preset ? 'object-label' : 'object-label product-label', labelPosition, accent?.badge));
+        const labelObj = label(snapshot.name, preset ? 'object-label' : 'object-label product-label', labelPosition, accent?.badge);
+        labelObj.userData.labelKind = preset ? 'preset' : 'product';
+        labelObj.userData.instanceId = id;
+        model.add(labelObj);
         this.content.add(model);
       }
       model.position.set(positionMm.x * s, positionMm.y * s, positionMm.z * s);
@@ -1188,6 +1199,7 @@ export class ComparisonScene {
     this.measureBounds();
     this.rebuildGrid();
     this.grid.visible = showGrid;
+    this.lastLabelLayoutKey = '';
     const key = instances.map(item => item.id).join(',');
     if (key !== this.layoutKey) { this.layoutKey = key; this.fit(); }
   }
@@ -1229,6 +1241,7 @@ export class ComparisonScene {
   private showObjectDimensions(model: THREE.Group | undefined) {
     this.dimensionGroup.removeFromParent();
     disposeGroup(this.dimensionGroup);
+    this.lastLabelLayoutKey = '';
     if (!model || !this.showDimensions) return;
     const snapshot = model.userData.dimensions as Dimensions;
     const w = snapshot.width * s, d = snapshot.depth * s, h = snapshot.height * s;
@@ -1239,6 +1252,86 @@ export class ComparisonScene {
     dimension(this.dimensionGroup, new THREE.Vector3(w / 2 + offset, .025, -d / 2), new THREE.Vector3(w / 2 + offset, .025, d / 2), `D ${displayValue(snapshot.depth, unit)} ${unit}`, 'd', dimColor);
     dimension(this.dimensionGroup, new THREE.Vector3(-w / 2 - offset, 0, d / 2 + offset), new THREE.Vector3(-w / 2 - offset, h, d / 2 + offset), `H ${displayValue(snapshot.height, unit)} ${unit}`, 'h', dimColor);
     model.add(this.dimensionGroup);
+  }
+  private layoutLabels() {
+    const width = this.host.clientWidth;
+    const height = this.host.clientHeight;
+    if (!width || !height) return;
+
+    const hideNames = this.host.parentElement?.classList.contains('hide-object-names') ?? false;
+    const items: LabelBox[] = [];
+    const elements = new Map<string, HTMLElement>();
+    const keyParts: (string | number)[] = [width, height, hideNames ? 1 : 0, this.selectedId ?? ''];
+
+    this.content.traverse(object => {
+      if (!(object instanceof CSS2DObject)) return;
+      const kind = object.userData.labelKind as 'product' | 'preset' | 'dimension' | undefined;
+      if (!kind) return;
+      const el = object.element;
+      if (hideNames && (kind === 'product' || kind === 'preset')) {
+        if (el.style.translate) el.style.translate = '';
+        return;
+      }
+
+      let size = object.userData.labelSize as { w: number; h: number } | undefined;
+      if (!size || !size.w || !size.h) {
+        const w = el.offsetWidth;
+        const h = el.offsetHeight;
+        if (!w || !h) return;
+        size = { w, h };
+        object.userData.labelSize = size;
+      }
+
+      this.labelScratch.setFromMatrixPosition(object.matrixWorld).project(this.camera);
+      if (this.labelScratch.z < -1 || this.labelScratch.z > 1) return;
+
+      const x = (this.labelScratch.x * 0.5 + 0.5) * width;
+      const y = (-this.labelScratch.y * 0.5 + 0.5) * height;
+      const axis = object.userData.axis as 'w' | 'd' | 'h' | undefined;
+      const id = kind === 'dimension'
+        ? `dim:${axis ?? object.id}`
+        : `obj:${String(object.userData.instanceId ?? object.id)}`;
+      const priority = kind === 'dimension'
+        ? 2
+        : (object.userData.instanceId === this.selectedId ? 0 : (kind === 'product' ? 1 : 3));
+      const prefer: LabelBox['prefer'] = kind === 'dimension'
+        ? (axis === 'w' ? 'down' : axis === 'h' ? 'left' : 'right')
+        : 'up';
+
+      items.push({ id, x, y, width: size.w, height: size.h, priority, prefer });
+      elements.set(id, el);
+      keyParts.push(id, Math.round(x), Math.round(y), size.w, size.h);
+    });
+
+    const layoutKey = keyParts.join('|');
+    if (layoutKey === this.lastLabelLayoutKey) return;
+    this.lastLabelLayoutKey = layoutKey;
+
+    if (!items.length) return;
+    const isMobile = width <= 520;
+    const bounds = isMobile
+      ? {
+          left: 6,
+          top: Math.min(82, Math.max(8, height * 0.24)),
+          right: width - 6,
+          bottom: Math.max(height - 46, height * 0.78),
+        }
+      : {
+          left: 10,
+          top: 88,
+          right: width - 56,
+          bottom: height - 38,
+        };
+    if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) return;
+
+    const offsets = resolveLabelOffsets(items, bounds, isMobile ? 4 : 6);
+    for (const [id, el] of elements) {
+      const offset = offsets.get(id);
+      if (!offset) continue;
+      const dx = Math.round(offset.dx);
+      const dy = Math.round(offset.dy);
+      el.style.translate = dx === 0 && dy === 0 ? '' : `${dx}px ${dy}px`;
+    }
   }
   private measureBounds() {
     const bounds = new THREE.Box3().setFromObject(this.content);
@@ -1273,6 +1366,10 @@ export class ComparisonScene {
   private resizeViewport(bounds?: THREE.Box3) {
     const { clientWidth: width, clientHeight: height } = this.host;
     if (!width || !height) return;
+    this.lastLabelLayoutKey = '';
+    this.content.traverse(object => {
+      if (object instanceof CSS2DObject) delete object.userData.labelSize;
+    });
     this.renderer.setSize(width, height);
     this.labels.setSize(width, height);
     const aspect = width / height;

@@ -2460,7 +2460,20 @@ h1, h2, h3, p { margin: 0; }
   }
 }
 @media (max-width: 520px) {
-  .object-label { max-width: min(160px, 46vw); }
+  .object-label {
+    max-width: min(132px, 38vw);
+    font-size: 11px;
+    padding: 2px 7px;
+    gap: 4px;
+  }
+  .label-swatch {
+    width: 6px;
+    height: 6px;
+  }
+  .dimension-label {
+    font-size: 10.5px;
+    padding: 1px 5px;
+  }
   .studio-stage { padding: 0; gap: 0; }
   .viewer-shell { gap: 0; }
   .viewer {

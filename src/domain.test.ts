@@ -17,6 +17,8 @@ import {
 import { addInstance, changeScene, initialInstances, stepScene } from './workspace.ts';
 import { readWorkspace, writeWorkspace } from './storage.ts';
 import { computeResizeDimensions, hasImageMagicBytes } from './imageUpload.ts';
+import { resolveLabelOffsets } from './labelLayout.ts';
+import type { LabelBox, LabelBounds } from './labelLayout.ts';
 
 test('cm and mm produce exactly the same physical dimensions', () => {
   assert.deepEqual(parseDimensions({ width: '24', depth: '18', height: '16' }, 'cm'), { width: 240, depth: 180, height: 160 });
@@ -589,4 +591,86 @@ test('readWorkspace rejects extreme coordinate and yaw values from corrupted sto
     if (priorStorage) Object.defineProperty(globalThis, 'localStorage', priorStorage);
     else Reflect.deleteProperty(globalThis, 'localStorage');
   }
+});
+
+function resolvedRects(items: readonly LabelBox[], bounds: LabelBounds, gap = 6) {
+  const offsets = resolveLabelOffsets(items, bounds, gap);
+  return items.map(item => {
+    const offset = offsets.get(item.id);
+    assert.ok(offset, `missing offset for ${item.id}`);
+    const cx = item.x + offset.dx;
+    const cy = item.y + offset.dy;
+    return {
+      item,
+      offset,
+      left: cx - item.width / 2,
+      top: cy - item.height / 2,
+      right: cx + item.width / 2,
+      bottom: cy + item.height / 2,
+    };
+  });
+}
+
+function assertNonOverlappingWithinBounds(items: readonly LabelBox[], bounds: LabelBounds, gap = 6) {
+  const rects = resolvedRects(items, bounds, gap);
+  for (const r of rects) {
+    assert.ok(r.left >= bounds.left - 0.5, `${r.item.id} left ${r.left} < ${bounds.left}`);
+    assert.ok(r.right <= bounds.right + 0.5, `${r.item.id} right ${r.right} > ${bounds.right}`);
+    assert.ok(r.top >= bounds.top - 0.5, `${r.item.id} top ${r.top} < ${bounds.top}`);
+    assert.ok(r.bottom <= bounds.bottom + 0.5, `${r.item.id} bottom ${r.bottom} > ${bounds.bottom}`);
+  }
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i], b = rects[j];
+      const ox = Math.min(a.right, b.right) + gap - Math.max(a.left, b.left);
+      const oy = Math.min(a.bottom, b.bottom) + gap - Math.max(a.top, b.top);
+      assert.ok(ox <= 0.5 || oy <= 0.5, `${a.item.id} overlaps ${b.item.id} (ox=${ox}, oy=${oy})`);
+    }
+  }
+  return rects;
+}
+
+test('resolveLabelOffsets leaves non-overlapping labels at zero offset', () => {
+  const bounds: LabelBounds = { left: 10, top: 20, right: 900, bottom: 700 };
+  const items: LabelBox[] = [
+    { id: 'obj:desk', x: 350, y: 180, width: 120, height: 28, priority: 1, prefer: 'up' },
+    { id: 'dim:w', x: 350, y: 520, width: 80, height: 24, priority: 2, prefer: 'down' },
+    { id: 'obj:bottle', x: 640, y: 310, width: 92, height: 28, priority: 3, prefer: 'up' },
+  ];
+  const offsets = resolveLabelOffsets(items, bounds, 6);
+  for (const item of items) {
+    assert.deepEqual(offsets.get(item.id), { dx: 0, dy: 0 });
+  }
+});
+
+test('resolveLabelOffsets separates colliding desk height and bottle labels within bounds', () => {
+  const bounds: LabelBounds = { left: 10, top: 88, right: 940, bottom: 760 };
+  const items: LabelBox[] = [
+    { id: 'dim:h', x: 320, y: 420, width: 76, height: 24, priority: 2, prefer: 'left' },
+    { id: 'obj:bottle', x: 334, y: 414, width: 94, height: 28, priority: 3, prefer: 'up' },
+  ];
+  const rects = assertNonOverlappingWithinBounds(items, bounds, 6);
+  const dim = rects.find(r => r.item.id === 'dim:h')!;
+  const bottle = rects.find(r => r.item.id === 'obj:bottle')!;
+  assert.deepEqual(dim.offset, { dx: 0, dy: 0 });
+  assert.ok(bottle.offset.dx !== 0 || bottle.offset.dy !== 0);
+});
+
+test('resolveLabelOffsets fans out a dense 6-label mobile cluster without overlaps', () => {
+  const bounds: LabelBounds = { left: 6, top: 72, right: 384, bottom: 260 };
+  const items: LabelBox[] = [
+    { id: 'obj:product', x: 190, y: 155, width: 118, height: 24, priority: 1, prefer: 'up' },
+    { id: 'dim:w', x: 192, y: 175, width: 68, height: 20, priority: 2, prefer: 'down' },
+    { id: 'dim:d', x: 215, y: 170, width: 68, height: 20, priority: 2, prefer: 'right' },
+    { id: 'dim:h', x: 165, y: 162, width: 68, height: 20, priority: 2, prefer: 'left' },
+    { id: 'obj:bottle', x: 198, y: 158, width: 78, height: 24, priority: 3, prefer: 'up' },
+    { id: 'obj:phone', x: 206, y: 164, width: 66, height: 24, priority: 3, prefer: 'up' },
+  ];
+  const rects = assertNonOverlappingWithinBounds(items, bounds, 4);
+  const product = rects.find(r => r.item.id === 'obj:product')!;
+  const bottle = rects.find(r => r.item.id === 'obj:bottle')!;
+  const phone = rects.find(r => r.item.id === 'obj:phone')!;
+  const dist = (r: typeof product) => Math.hypot(r.offset.dx, r.offset.dy);
+  assert.equal(dist(product), 0);
+  assert.ok(dist(bottle) > 0 && dist(phone) > 0);
 });

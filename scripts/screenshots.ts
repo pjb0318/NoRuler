@@ -76,6 +76,7 @@ async function capture(page: Page, target: Page | Locator = page) {
   await page.evaluate(() => document.fonts.ready);
   await expect(page.locator('.stage-toast')).toHaveCount(0);
   await page.mouse.move(2, 2);
+  await page.waitForTimeout(150);
   return target.screenshot({ animations: 'disabled' });
 }
 
@@ -99,6 +100,9 @@ async function takeScreenshots(browser: Browser, url: string) {
   const heroImage = await capture(hero);
   await button(hero, '다크 모드로 전환').click();
   await expect(hero.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await button(hero, '놓인 물건').click();
+  await hero.locator('.object-row').filter({ hasText: '흰색 책상' }).getByRole('button', { name: /선택$/ }).click();
+  await button(hero, '전체 맞춤').click();
   const darkImage = await capture(hero);
   await hero.close();
 
@@ -132,6 +136,32 @@ async function takeScreenshots(browser: Browser, url: string) {
   await button(comparison, '놓인 물건').click();
   for (const name of ['내가 궁금한 상자', '500mL 물병', '스마트폰']) {
     await button(comparison, `${name} 공간에서 제거`).click();
+  }
+  const stackedWorkspace = await comparison.evaluate(() => {
+    const raw = localStorage.getItem('noruler-v3');
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    for (const item of saved.instances) {
+      if (item.snapshot?.name?.includes('책상')) {
+        item.positionMm = { x: 0, y: 0, z: 0 };
+        item.yawDeg = 0;
+      } else if (item.shape === 'monitor') {
+        item.positionMm = { x: 0, y: 740, z: -150 };
+        item.yawDeg = 0;
+      } else if (item.shape === 'keyboard') {
+        item.positionMm = { x: 0, y: 740, z: 120 };
+        item.yawDeg = 0;
+      }
+    }
+    saved.camera = null;
+    return JSON.stringify(saved);
+  });
+  if (stackedWorkspace) {
+    await comparison.addInitScript(data => {
+      localStorage.setItem('noruler-v3', data);
+    }, stackedWorkspace);
+    await comparison.reload();
+    await expect(comparison.locator('.scene canvas')).toBeVisible();
   }
   await button(comparison, '전체 맞춤').click();
   const dimensions = button(comparison, '치수 표시');
